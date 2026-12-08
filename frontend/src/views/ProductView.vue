@@ -55,6 +55,25 @@
         </button>
       </section>
 
+      <section class="favorites-bar" aria-label="Favorit produk pribadi">
+        <strong aria-live="polite">Favorit saya: {{ favoritesReady ? favorites.length : '—' }}/{{ favoriteLimit }}</strong>
+        <label class="favorites-filter">
+          <input v-model="onlyFavorites" type="checkbox" :disabled="!favoritesReady" />
+          Hanya favorit saya
+        </label>
+        <span class="favorites-hint">Maksimal {{ favoriteLimit }} produk per pengguna.</span>
+        <span v-if="favoritesLoading" role="status">Memuat favorit...</span>
+        <button v-if="favoritesLoadError" class="btn btn-sm btn-outline" :disabled="favoritesLoading || favoriteBusy" @click="loadFavorites">
+          Muat ulang favorit
+        </button>
+      </section>
+      <div v-if="favoritesLoadError || favoriteActionError" class="toast-banner toast-error" role="alert">
+        {{ favoritesLoadError || favoriteActionError }}
+      </div>
+      <div v-else-if="favoriteMessage" class="toast-banner toast-success" role="status">
+        {{ favoriteMessage }}
+      </div>
+
       <!-- Notifikasi Pesan -->
       <div v-if="toastMessage" :class="['toast-banner', toastType === 'error' ? 'toast-error' : 'toast-success']">
         {{ toastMessage }}
@@ -85,6 +104,7 @@
                 <th class="text-right">Harga Satuan</th>
                 <th class="text-center">Stok</th>
                 <th class="text-center">Status</th>
+                <th class="text-center">Favorit</th>
                 <th class="text-center">Aksi</th>
               </tr>
             </thead>
@@ -102,6 +122,17 @@
                   <span :class="['badge-status', getStatusClass(item.status)]">
                     {{ getStatusLabel(item.status) }}
                   </span>
+                </td>
+                <td class="text-center">
+                  <button
+                    class="btn btn-xs btn-outline favorite-button"
+                    :aria-pressed="isFavorite(item.id)"
+                    :aria-label="(isFavorite(item.id) ? 'Hapus favorit ' : 'Tambah favorit ') + item.name"
+                    :disabled="!favoritesReady || favoritesLoading || favoriteBusy"
+                    @click="toggleFavorite(item.id)"
+                  >
+                    {{ isFavorite(item.id) ? 'Hapus favorit' : 'Tambah favorit' }}
+                  </button>
                 </td>
                 <td class="text-center">
                   <div class="action-buttons">
@@ -253,11 +284,18 @@
 import { ref, computed, onMounted } from 'vue';
 import { useRouter } from 'vue-router';
 import apiClient from '../api/axios';
+import { useFavorites } from '../composables/useFavorites';
 
 const router = useRouter();
 const userName = ref(localStorage.getItem('user_name') || 'Petugas Toko');
 
 const products = ref([]);
+const onlyFavorites = ref(false);
+const {
+  favorites, limit: favoriteLimit, ready: favoritesReady, loading: favoritesLoading,
+  busy: favoriteBusy, loadError: favoritesLoadError, actionError: favoriteActionError,
+  message: favoriteMessage, isFavorite, loadFavorites, toggleFavorite,
+} = useFavorites(apiClient);
 const loading = ref(false);
 const submitting = ref(false);
 const deleting = ref(false);
@@ -321,7 +359,7 @@ const filteredProducts = computed(() => {
     const matchesCategory =
       selectedCategory.value === '' || p.category === selectedCategory.value;
 
-    return matchesSearch && matchesCategory;
+    return matchesSearch && matchesCategory && (!onlyFavorites.value || isFavorite(p.id));
   });
 });
 
@@ -459,7 +497,7 @@ const executeDelete = async () => {
     showToast(`Produk ${productToDelete.value.name} berhasil dihapus.`);
     showDeleteModal.value = false;
     productToDelete.value = null;
-    fetchProducts();
+    await Promise.all([fetchProducts(), loadFavorites()]);
   } catch (err) {
     showToast('Gagal menghapus produk.', 'error');
   } finally {
@@ -481,6 +519,7 @@ const handleLogout = async () => {
 
 onMounted(() => {
   fetchProducts();
+  loadFavorites();
 });
 </script>
 
@@ -610,6 +649,33 @@ onMounted(() => {
   font-size: 0.9rem;
   background: #ffffff;
   outline: none;
+}
+
+.favorites-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+  font-size: 0.88rem;
+}
+
+.favorites-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.favorites-hint {
+  color: #64748b;
+}
+
+.favorite-button {
+  white-space: nowrap;
+}
+
+.favorite-button[aria-pressed="true"] {
+  background: #f1f5f9;
+  border-color: #475569;
 }
 
 .card {

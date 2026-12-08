@@ -1,0 +1,340 @@
+---
+openapi: 3.0.3
+info:
+  title: UTS Katalog Toko — Favorit Produk Pribadi
+  version: 1.0.0
+  description: Kontrak fitur Tugas 8 sebelum implementasi. Maksimal 3 favorit per
+    pengguna autentikasi. Tidak menerima user_id/pemilik dari klien; identitas selalu
+    berasal dari token aktif. Semua produk yang masih ada boleh difavoritkan tanpa
+    mengubah stok/status. Kode error dan envelope sukses wajib konsisten dengan PRD.
+servers:
+- url: http://localhost:8000/api
+  description: Backend lokal pada stack Docker Compose
+security:
+- bearerAuth: []
+tags:
+- name: Favorites
+  description: Daftar favorit pribadi, maksimal tiga produk.
+paths:
+  "/favorites":
+    get:
+      tags:
+      - Favorites
+      operationId: listFavorites
+      summary: Daftar favorit pengguna aktif
+      description: Hanya produk favorit milik pengguna token aktif, urut relasi dibuat
+        (ID pivot naik). Daftar kosong tetap 200 dengan data kosong, count 0 dan limit
+        3. Tidak menerima user_id atau filter pemilik.
+      responses:
+        '200':
+          description: Daftar privat dan informasi kuota.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/FavoriteList"
+              examples:
+                one_favorite:
+                  value:
+                    status: success
+                    data:
+                    - id: 12
+                      name: Produk Demo Favorit
+                      sku: DEMO-FAV-012
+                    meta:
+                      count: 1
+                      limit: 3
+                empty:
+                  value:
+                    status: success
+                    data: []
+                    meta:
+                      count: 0
+                      limit: 3
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '500':
+          "$ref": "#/components/responses/ServerError"
+  "/products/{product}/favorite":
+    parameters:
+    - name: product
+      in: path
+      required: true
+      description: ID produk integer positif; path malformed/0 ditolak 404.
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+      example: 12
+    post:
+      tags:
+      - Favorites
+      operationId: addProductFavorite
+      summary: Tambahkan satu produk ke favorit sendiri
+      description: 'Tanpa request body; user_id tidak dapat dipilih klien. Setelah
+        auth, urutan hasil: produk tidak ada 404; sudah difavoritkan 409; kuota 3
+        penuh 422; lainnya 201. Pengecekan dan penambahan atomik per pengguna. Produk/stok
+        tidak dimutasi.'
+      responses:
+        '201':
+          description: Satu relasi baru tersimpan.
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/FavoriteCreated"
+              example:
+                status: success
+                data:
+                  product_id: 12
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '404':
+          "$ref": "#/components/responses/ProductNotFound"
+        '409':
+          "$ref": "#/components/responses/DuplicateFavorite"
+        '422':
+          "$ref": "#/components/responses/FavoriteLimit"
+        '500':
+          "$ref": "#/components/responses/ServerError"
+    delete:
+      tags:
+      - Favorites
+      operationId: removeProductFavorite
+      summary: Hapus favorit sendiri dan bebaskan slot
+      description: Tanpa request body. Produk tidak ada menghasilkan 404 product_not_found;
+        produk ada tetapi relasi sendiri tidak ada menghasilkan 404 favorite_not_found.
+        Favorit pengguna lain tidak disentuh. Sesudah 204, slot boleh dipakai untuk
+        produk lain.
+      responses:
+        '204':
+          description: Relasi favorit sendiri dihapus; body kosong.
+        '401':
+          "$ref": "#/components/responses/Unauthorized"
+        '404':
+          "$ref": "#/components/responses/DeleteNotFound"
+        '500':
+          "$ref": "#/components/responses/ServerError"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: Sanctum token (opaque)
+      description: Token login API yang sudah ada; bukan JWT.
+  schemas:
+    ProductSummary:
+      type: object
+      required:
+      - id
+      - name
+      - sku
+      additionalProperties: false
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        name:
+          type: string
+          maxLength: 255
+        sku:
+          type: string
+          maxLength: 255
+    FavoriteList:
+      type: object
+      required:
+      - status
+      - data
+      - meta
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+          - success
+        data:
+          type: array
+          maxItems: 3
+          items:
+            "$ref": "#/components/schemas/ProductSummary"
+          description: Hanya milik pengguna token aktif, urut product_favorites.id
+            ASC.
+        meta:
+          type: object
+          required:
+          - count
+          - limit
+          additionalProperties: false
+          properties:
+            count:
+              type: integer
+              minimum: 0
+              maximum: 3
+            limit:
+              type: integer
+              enum:
+              - 3
+    FavoriteCreated:
+      type: object
+      required:
+      - status
+      - data
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+          - success
+        data:
+          type: object
+          required:
+          - product_id
+          additionalProperties: false
+          properties:
+            product_id:
+              type: integer
+              format: int64
+              minimum: 1
+    UnauthenticatedError:
+      type: object
+      required:
+      - status
+      - message
+      properties:
+        status:
+          type: string
+          enum:
+          - error
+        message:
+          type: string
+    NotFoundError:
+      type: object
+      required:
+      - message
+      description: Error fitur memakai status/code; 404 router dapat hanya memuat
+        message.
+      properties:
+        status:
+          type: string
+          enum:
+          - error
+        code:
+          type: string
+          enum:
+          - product_not_found
+          - favorite_not_found
+        message:
+          type: string
+    DuplicateFavoriteError:
+      type: object
+      required:
+      - status
+      - code
+      - message
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+          - error
+        code:
+          type: string
+          enum:
+          - favorite_already_exists
+        message:
+          type: string
+    FavoriteLimitError:
+      type: object
+      required:
+      - status
+      - code
+      - message
+      additionalProperties: false
+      properties:
+        status:
+          type: string
+          enum:
+          - error
+        code:
+          type: string
+          enum:
+          - favorite_limit_reached
+        message:
+          type: string
+    ServerError:
+      type: object
+      required:
+      - message
+      properties:
+        message:
+          type: string
+  responses:
+    Unauthorized:
+      description: Token Sanctum tidak ada atau tidak valid.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/UnauthenticatedError"
+          example:
+            status: error
+            message: Unauthenticated. Token tidak ditemukan atau tidak valid.
+    ProductNotFound:
+      description: Produk tidak ada. Path dengan ID bukan integer positif juga dapat
+        ditolak router dengan 404 dan hanya field message.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/NotFoundError"
+          example:
+            status: error
+            code: product_not_found
+            message: Produk tidak ditemukan.
+    DeleteNotFound:
+      description: Produk tidak ada atau bukan favorit pengguna aktif; tidak mengungkap
+        favorit pengguna lain. Format ID invalid dapat menghasilkan 404 router tanpa
+        code.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/NotFoundError"
+          examples:
+            product_missing:
+              value:
+                status: error
+                code: product_not_found
+                message: Produk tidak ditemukan.
+            own_favorite_missing:
+              value:
+                status: error
+                code: favorite_not_found
+                message: Produk belum ada di favorit Anda.
+    DuplicateFavorite:
+      description: Produk sudah menjadi favorit sendiri. Diperiksa sebelum batas jumlah,
+        termasuk saat kuota penuh.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/DuplicateFavoriteError"
+          example:
+            status: error
+            code: favorite_already_exists
+            message: Produk sudah ada di favorit Anda.
+    FavoriteLimit:
+      description: Pengguna sudah mempunyai tiga favorit berbeda; data tidak berubah.
+        Batas juga dijaga pada permintaan bersamaan.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/FavoriteLimitError"
+          example:
+            status: error
+            code: favorite_limit_reached
+            message: Maksimal 3 produk favorit per pengguna.
+    ServerError:
+      description: Kegagalan server/dependensi tak terduga; produksi tidak mengembalikan
+        detail exception atau credential.
+      content:
+        application/json:
+          schema:
+            "$ref": "#/components/schemas/ServerError"
+          example:
+            message: Server Error
