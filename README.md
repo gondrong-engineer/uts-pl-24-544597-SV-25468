@@ -369,3 +369,217 @@ berubah. Jangan menampilkan field password atau `.env` dalam bukti.
 
 Referensi: [Metrik Caddy](https://caddyserver.com/docs/metrics),
 [driver Docker cAdvisor v0.61.1](https://github.com/google/cadvisor/blob/v0.61.1/container/docker/factory.go).
+
+## Tugas 8 — Favorit produk pribadi
+
+Pengguna yang sudah login dapat menyimpan maksimal **tiga produk favorit**,
+melihat hanya favorit sendiri, serta menghapus favorit untuk memakai ulang
+slot. Produk tetap boleh difavoritkan ketika stok nol/nonaktif; aksi ini tidak
+mengubah produk atau stok. Lingkup dan kontraknya ada di [PRD.md](PRD.md),
+[erd.md](erd.md), [openapi.yaml](openapi.yaml), dan [plan.md](plan.md).
+
+### Menjalankan dan mencoba fitur
+
+Dari root repo yang sudah mempunyai `.env` lokal valid, Docker Desktop aktif,
+dan volume lama tetap tersedia:
+
+```sh
+docker compose config --quiet
+docker compose build backend frontend
+docker compose up -d --no-deps --wait --wait-timeout 90 backend frontend
+docker compose ps
+curl --max-time 10 -sS -i http://localhost:8000/health
+```
+
+Perintah `--no-deps` di atas untuk stack yang database-nya sudah berjalan.
+Untuk startup seluruh stack, gunakan `docker compose up -d --build` sesuai
+panduan awal README. Entry point backend menjalankan migrasi tambahan dan
+seeder `firstOrCreate`, tanpa menghapus tabel/data lama. Jangan memakai
+`migrate:fresh` atau menghapus volume untuk mencoba fitur.
+
+Buka [katalog Compose](http://localhost:3000), login memakai akun demo yang
+sudah disediakan aplikasi, lalu lakukan skenario berikut:
+
+1. Pada tiga produk berbeda, klik **Tambah favorit** sampai penghitung `3/3`.
+   Pesan sukses muncul dan tombol berubah menjadi **Hapus favorit**.
+2. Centang **Hanya favorit saya** untuk menampilkan tiga pilihan tersebut.
+   Pencarian/kategori tetap berlaku; kosongkan keduanya agar semua pilihan terlihat.
+3. Lepas centang filter, lalu coba produk keempat. Tombol tetap dapat diklik
+   agar backend benar-benar menolak HTTP 422. UI menampilkan **Maksimal 3
+   produk favorit per pengguna**, daftar tetap tiga.
+4. Refresh halaman. Setelah selesai memuat, counter tetap `3/3` dan filter
+   menunjukkan pilihan yang sama. Status favorit dimuat dari API.
+5. Klik **Hapus favorit** pada satu pilihan, bukan tombol **Hapus** produk.
+   Counter turun ke `2/3`. Tambah produk lain untuk kembali ke `3/3`.
+
+Data katalog demo: Kemeja `PRD-OXF-001`, Sepatu `PRD-SNK-002`, Tas
+`PRD-BAG-003`, dan Earphone `PRD-AUD-004` dapat digunakan untuk skenario itu.
+Gunakan keadaan favorit akun saat ini; jangan menghapus data lama untuk
+memaksakan awal kosong. Ketika API gagal dimuat, UI menampilkan error dan
+**Muat ulang favorit**; mutasi dinonaktifkan sampai daftar kembali tersedia.
+
+### API, constraint, dan batas desain
+
+Semua endpoint berikut menggunakan token Sanctum yang sudah ada:
+
+| Operasi | Sukses | Error fitur |
+|---|---|---|
+| `GET /api/favorites` | 200, ringkasan id/name/sku berurut ID pivot; meta count/limit | 401 tanpa token valid |
+| `POST /api/products/{product}/favorite` | 201, `data.product_id` | 404 produk hilang; 409 duplikat; 422 kuota penuh; 401 tanpa token valid |
+| `DELETE /api/products/{product}/favorite` | 204, body kosong | 404 produk/relasi sendiri hilang; 401 tanpa token valid |
+
+Produk hilang diperiksa sebelum duplikat dan kuota; duplikat menghasilkan
+409 sekalipun sudah ada tiga favorit. ID malformed/0 ditolak router dengan
+404. Error operasional 500 mengikuti handler Laravel; produksi memakai
+`APP_DEBUG=false`. Detail envelope/schema/error code ada di OpenAPI.
+Pemilik selalu diambil dari token, bukan `user_id` di body/query.
+
+[Migrasi favorit](backend/database/migrations/2026_12_08_000001_create_product_favorites_table.php)
+menegakkan NOT NULL pada kedua ID, UNIQUE(user_id, product_id), kedua foreign
+key dengan cascade, serta indeks product_id. `down()` hanya menghapus pivot
+baru. Batas tiga adalah aturan lintas baris: UNIQUE saja tidak membatasinya.
+[FavoriteController](backend/app/Http/Controllers/Api/FavoriteController.php)
+menjalankan mutasi dalam transaksi, mengunci baris user lalu produk sebelum
+membaca favorit, dan melakukan retry deadlock maksimal tiga percobaan.
+Batas ini dijamin pada jalur API; penulisan SQL langsung di luar API tetap
+harus mengikuti protokol lock/kuota yang sama. SQLite mendukung tes fungsi,
+tetapi pembuktian row locking dilakukan terpisah pada MySQL.
+
+### Tes RED → GREEN dan riwayat enam langkah
+
+[FavoriteLimitTest.php](backend/tests/Feature/FavoriteLimitTest.php) adalah
+berkas TDD yang dibekukan. Perintah laptop dari root repo:
+
+```sh
+cd backend
+php artisan test --filter=FavoriteLimitTest
+printf 'exit=%s\n' "$?"
+php artisan test
+cd ..
+```
+
+Vendor development harus tersedia (`composer install` di backend). Konfigurasi
+`phpunit.xml` memakai SQLite `:memory:`; jangan mengarahkannya melalui export
+DB_CONNECTION/DB_DATABASE ke database demo karena tes memakai RefreshDatabase.
+Pada commit RED `f2cd263`, tes gagal dengan expected 201, actual 404 pada POST
+pertama karena endpoint belum tersedia; assertion produk keempat belum tercapai.
+Sesudah backend `d2e771b`, perintah sama selesai exit 0 dengan 16 assertion,
+termasuk produk keempat 422 dan daftar tetap tiga. Berkas tes tidak diubah.
+PHP laptop 8.5 menampilkan DEPR karena konstanta PDO di vendor Laravel yang
+sudah ada pada baseline; itu dibedakan dari kegagalan assertion.
+
+```sh
+shasum -a 256 backend/tests/Feature/FavoriteLimitTest.php
+git diff f2cd263 -- backend/tests/Feature/FavoriteLimitTest.php
+git log --reverse --oneline a31314ac7523092c831ac2b85c812011f08d0464..HEAD
+```
+
+Hash SHA-256 harus tetap
+`2f0796e56206741c37b38231c4cc75efd59421a6700bbbada81969ff2e460017`
+dan diff tes kosong. Jangan mengubah tes/workspace GREEN untuk membuat ulang
+bukti RED. Jika bukti lama perlu diulang, gunakan checkout/worktree terpisah
+pada `f2cd263` dan jelaskan bahwa itu pengulangan commit lama.
+
+| Langkah plan | Commit | Isi |
+|---|---|---|
+| 1 | `49687bd` | Dokumen kebutuhan, ERD, OpenAPI, plan sebelum kode |
+| 2 | `f2cd263` | Tes AC-02 saat RED |
+| 3 | `81e2f7c` | Migrasi dan constraint |
+| 4 | `d2e771b` | API privat, transaksi/lock dan tes backend |
+| 5 | `c425946` | Kontrol favorit dan tes frontend |
+| 6 | `docs(favorites): record validation and revised AI proposal` | Dokumentasi hasil dan keputusan AI pada commit yang menambahkan bagian ini |
+
+Pertahankan keenam commit individual saat publikasi/merge; squash menghilangkan
+urutan yang dinilai. Rentang log di atas harus berisi tepat enam commit setelah
+commit dokumentasi ini dibuat. Push/PR belum dilakukan pada checkpoint ini.
+
+### Mengulang uji konkurensi MySQL terisolasi
+
+Prasyarat: Python 3, Docker Desktop, dependency development di `backend/vendor`,
+image backend proyek hasil build serta `mysql:8.0` tersedia lokal, dan tidak
+ada config cache lokal. Runner memakai `--pull=never`; bila image MySQL belum
+ada, siapkan melalui `docker pull mysql:8.0` terlebih dahulu. Dari root repo:
+
+```sh
+python3 backend/tests/check-favorite-concurrency.py
+```
+
+[Runner Python](backend/tests/check-favorite-concurrency.py) membuat container
+MySQL sementara dengan data pada tmpfs, network none, tanpa port publik atau
+volume demo. Database bernama `uts_t8_concurrency_test`. Client PHP berbagi
+namespace loopback server, memuat source/vendor lokal read-only, dan entrypoint
+aplikasi/seeder tidak dijalankan. Env rahasia sementara berizin 0600; token
+fixture tidak dicetak. Container/tmpfs/env sementara dibersihkan di akhir.
+
+[Runner PHP](backend/tests/Support/check_favorite_concurrency.php) memeriksa
+APP_ENV testing dan database tujuan sebelum migrasi. Dalam tiga putaran,
+parent menahan lock user, lalu dua proses independen mengirim POST melalui
+HTTP kernel dan autentikasi Sanctum nyata. Keduanya harus mencapai user lock
+dan belum selesai sebelum parent melepasnya. Setelah dilepas, hasil wajib
+satu 201 dan satu 422 `favorite_limit_reached`, jumlah akhir tiga, dua favorit
+awal tetap ada, hanya produk pemenang ditambah, dan seluruh data produk identik.
+Ini pembuktian API/locking MySQL, bukan screenshot browser atau uji proxy HTTP.
+
+Tes/frontend dapat diulang terpisah:
+
+```sh
+cd frontend
+npm ci
+npm test
+npm run build
+cd ..
+```
+
+### Hasil validasi dan pekerjaan manual tersisa
+
+Hasil pengerjaan 8 Desember 2026, memakai kembali hasil tes yang masih berlaku:
+
+| Bukti | Hasil aktual |
+|---|---|
+| AC-01: tambah tanpa mengubah produk/stok | Tes API dengan token nyata lulus, termasuk stok nol/status discontinued |
+| AC-02: penolakan keempat | Tes TDD yang sama GREEN, 16 assertion; konkurensi MySQL 8.0.46 tiga putaran lulus |
+| AC-03: duplikat didahulukan | Tes 409 sebelum/di kuota penuh lulus; unique DB diuji |
+| AC-04: daftar privat dan urut | Tes dua user, query user_id diabaikan, urutan/daftar kosong lulus |
+| AC-05: hapus sendiri/pakai ulang slot | Tes 204, ownership, slot ulang dan cascade lulus |
+| AC-06: autentikasi/produk hilang | Tes 401, 404 dan path malformed lulus |
+| AC-07: frontend | Implementasi aktif di Compose, 7 tes favorit lulus; browser membuktikan login dan tambah sampai 2/3. Kuota/refresh/filter/hapus-slot di browser masih menunggu konfirmasi manual |
+| Backend keseluruhan | 37 tes/216 assertion lulus; PHP 8.3 PASS, laptop PHP 8.5 exit 0 dengan warning vendor |
+| Frontend keseluruhan | 11 tes lulus (4 baseline +7 favorit), build lokal/Docker lulus; lint composables lulus |
+| Skema dan rollback | SQLite 3.54.1/MySQL 8.0.46 terisolasi: unique/FK/NOT NULL, indeks, cascade, down/reapply lulus; snapshot user/produk dipertahankan |
+| Data/runtime Compose | Enam produk tetap identik sebelum/sesudah aktivasi, backend/database healthy, /health 200 dan empat target monitoring UP |
+
+Pemeriksaan skema tahap 3 menggunakan verifier lokal sementara; pengulangan
+runner konkurensi di atas juga menerapkan migrasi pada database MySQL kosong,
+tetapi tidak diklaim mengulang seluruh pengujian rollback/constraint tahap 3.
+Tidak menghapus/mengubah data demo untuk pembuktian ini.
+
+Akses browser agent ditolak pada klik berikutnya setelah dua penambahan
+berhasil, sehingga hasil UI lengkap belum diklaim. Selesaikan skenario manual
+di atas dan simpan screenshot dengan Shift + Command + 4 di luar repo.
+Laporan wajib `P11b_24-544597-SV-25468_Muhammad_Abel_Abhinaya_Riananto.pdf`
+disusun manual pengguna: identitas/tautan repo, tes RED dan GREEN yang sama,
+riwayat sesuai plan, fitur frontend (sukses dan penolakan), serta keputusan AI
+berikut beserta alasan/penggantinya. Setiap gambar perlu keterangan. Screenshot,
+PDF dan credential tidak masuk commit. Kelengkapan laporan dan seluruh demo
+UI belum dikonfirmasi; fitur belum dinyatakan selesai untuk pengumpulan.
+
+### Usulan AI yang diubah: count lalu insert tanpa lock
+
+Pada perencanaan tahap 1, agent mempertimbangkan pengecekan jumlah favorit
+lalu insert tanpa lock. Usulan itu diubah **sebelum implementasi**, dan
+alasannya dicatat sejak commit dokumen `49687bd` di bagian terakhir
+[plan.md](plan.md). Ini bukan klaim pengguna menolak kode yang belum dibuat.
+
+Masalahnya: ketika jumlah awal dua, request A dan B bisa sama-sama membaca
+dua, lalu keduanya insert sehingga jumlah menjadi empat. UNIQUE(user_id,
+product_id) hanya mencegah pasangan yang sama, sehingga tidak mengatasi dua
+produk berbeda dalam race tersebut. Penggantinya adalah transaksi dengan
+lock baris user sebelum membaca duplikat/jumlah, lalu lock produk dan insert;
+DELETE mengikuti urutan lock yang sama. Constraint database tetap dipakai.
+
+Implementasinya ada di FavoriteController dan migrasi favorit. Tiga putaran
+uji MySQL benar-benar memblokir dua request pada lock user lalu melepasnya:
+selalu satu 201/satu 422, jumlah akhir tiga dan produk tidak berubah. Hasil
+itu mendukung keputusan desain tersebut; tidak mengklaim implementasi tanpa
+lock pernah dibuat lalu diuji gagal. Ketika menjelaskan dalam laporan,
+pisahkan usulan awal, risiko race, solusi yang dipakai dan bukti hasilnya.
