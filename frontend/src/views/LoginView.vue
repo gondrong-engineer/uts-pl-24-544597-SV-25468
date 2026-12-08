@@ -2,15 +2,9 @@
   <div class="login-wrapper">
     <div class="login-card">
       <div class="brand-header">
-<<<<<<< HEAD
         <div class="brand-badge">SISTEM TOKO</div>
         <h2>Katalog Produk Toko</h2>
         <p class="subtitle">UTS Konstruksi &amp; Evolusi Perangkat Lunak (544597)</p>
-=======
-        <div class="brand-badge">GEAR INVENTORY</div>
-        <h2>Equipment Management System</h2>
-        <p class="subtitle">Sistem Inventaris Alat Produksi Multimedia (UTS KEPL 544597)</p>
->>>>>>> origin/main
       </div>
 
       <form @submit.prevent="handleLogin" class="auth-form">
@@ -62,11 +56,7 @@ import { useRouter } from 'vue-router';
 import apiClient from '../api/axios';
 
 const router = useRouter();
-<<<<<<< HEAD
 const email = ref('admin@toko.local');
-=======
-const email = ref('admin@ugm.ac.id');
->>>>>>> origin/main
 const password = ref('password123');
 const errorMessage = ref('');
 const loading = ref(false);

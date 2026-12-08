@@ -1,8 +1,15 @@
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
 services:
   database:
     image: mysql:8.0
     container_name: uts_database
     restart: unless-stopped
+    logging: *default-logging
     environment:
       MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-rahasia_root_mysql}
       MYSQL_DATABASE: ${DB_DATABASE:-uts_tokodb}
@@ -17,6 +24,7 @@ services:
       interval: 5s
       timeout: 5s
       retries: 10
+      start_period: 30s
 
   backend:
     build:
@@ -24,11 +32,16 @@ services:
       dockerfile: Dockerfile
     container_name: uts_backend
     restart: unless-stopped
+    logging: *default-logging
     environment:
       APP_NAME: "${APP_NAME:-UTS_KatalogToko_Backend}"
       APP_ENV: "${APP_ENV:-production}"
       APP_KEY: "${APP_KEY}"
       APP_DEBUG: "${APP_DEBUG:-false}"
+      LOG_CHANNEL: stdout
+      LOG_LEVEL: info
+      CACHE_STORE: file
+      DB_CONNECT_TIMEOUT: "2"
       APP_URL: "http://localhost:8000"
       DB_CONNECTION: mysql
       DB_HOST: database
@@ -44,12 +57,20 @@ services:
     networks:
       - uts_network
 
+    healthcheck:
+      test: ["CMD-SHELL", "code=$$(curl --silent --output /dev/null --write-out '%{http_code}' --connect-timeout 2 --max-time 6 http://127.0.0.1:8000/health) && [ \"$$code\" = 200 ]"]
+      interval: 10s
+      timeout: 7s
+      retries: 3
+      start_period: 40s
+
   frontend:
     build:
       context: ./frontend
       dockerfile: Dockerfile
     container_name: uts_frontend
     restart: unless-stopped
+    logging: *default-logging
     ports:
       - "3000:80"
     depends_on:
