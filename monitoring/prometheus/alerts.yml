@@ -1,0 +1,14 @@
+groups:
+  - name: uts-toko.availability
+    interval: 15s
+    rules:
+      - alert: NodeExporterDown
+        expr: up{job="node-exporter"} == 0
+        for: 30s
+        labels:
+          severity: warning
+          service: node-exporter
+          project: uts-toko
+        annotations:
+          summary: 'Node-exporter {{ $labels.instance }} tidak dapat di-scrape'
+          description: 'Langkah pertama: jalankan docker compose ps node-exporter, lalu docker compose logs --tail=50 node-exporter untuk memeriksa proses dan mount Linux VM. Jika layanan berhenti, jalankan docker compose start node-exporter lalu periksa kembali target Prometheus.'

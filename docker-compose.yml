@@ -78,9 +78,89 @@ services:
     networks:
       - uts_network
 
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    container_name: uts_toko_prometheus
+    restart: unless-stopped
+    logging: *default-logging
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=7d
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus/alerts.yml:/etc/prometheus/alerts.yml:ro
+      - prometheus_data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    networks:
+      - uts_network
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    container_name: uts_toko_grafana
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?Set GRAFANA_ADMIN_PASSWORD in the local .env}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    ports:
+      - "127.0.0.1:3001:3000"
+    networks:
+      - uts_network
+
+  cadvisor:
+    image: ghcr.io/google/cadvisor:v0.61.1
+    container_name: uts_toko_cadvisor
+    restart: unless-stopped
+    logging: *default-logging
+    cgroup: host
+    command:
+      # Docker Desktop uses the containerd snapshotter; reuse the read-only rootfs mount.
+      - --containerd=/rootfs/run/containerd/containerd.sock
+      - --docker_only=true
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.project,com.docker.compose.service
+      - --housekeeping_interval=15s
+      - --allow_dynamic_housekeeping=false
+    volumes:
+      - /:/rootfs:ro
+      - /sys:/sys:ro
+      - /var/lib/docker:/var/lib/docker:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+      - uts_network
+
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    container_name: uts_toko_node_exporter
+    restart: unless-stopped
+    logging: *default-logging
+    pid: host
+    command:
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/host/root
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro
+    networks:
+      - uts_network
+
 volumes:
   db_data:
     name: uts_toko_db_data
+  prometheus_data:
+    name: uts_toko_prometheus_data
+  grafana_data:
+    name: uts_toko_grafana_data
 
 networks:
   uts_network:

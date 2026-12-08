@@ -1,10 +1,19 @@
 {
-    frankenphp
-    order php_server before file_server
+	frankenphp
+	order php_server before file_server
+	metrics
+	servers :8000 {
+		name app
+	}
 }
 
 :8000 {
-    root * /app/public
-    encode zstd br gzip
-    php_server
+	root * /app/public
+	encode zstd br gzip
+	php_server
+}
+
+# Scraped only over the Compose network; the admin API stays on localhost.
+:9180 {
+	metrics /metrics
 }
