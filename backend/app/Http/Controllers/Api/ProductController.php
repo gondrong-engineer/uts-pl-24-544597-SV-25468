@@ -5,6 +5,8 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Product;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 
 class ProductController extends Controller
 {
@@ -43,7 +45,7 @@ class ProductController extends Controller
      */
     public function store(Request $request)
     {
-        $validated = $request->validate([
+        $validated = $this->validateProduct($request, [
             'name' => 'required|string|max:255',
             'sku' => 'required|string|max:50|unique:products,sku',
             'category' => 'required|string|max:100',
@@ -51,9 +53,17 @@ class ProductController extends Controller
             'stock' => 'required|integer|min:0',
             'status' => 'required|in:available,low_stock,out_of_stock,discontinued',
             'description' => 'nullable|string',
-        ]);
+        ], 'create_product');
 
         $product = Product::create($validated);
+
+        Log::info('product_created', [
+            'event' => 'product_created',
+            'actor' => $request->user()?->getAuthIdentifier() ?? 'anonymous',
+            'action' => 'create_product',
+            'reason' => 'product_saved',
+            'product_id' => $product->id,
+        ]);
 
         return response()->json([
             'status' => 'success',
@@ -96,7 +106,7 @@ class ProductController extends Controller
             ], 404);
         }
 
-        $validated = $request->validate([
+        $validated = $this->validateProduct($request, [
             'name' => 'sometimes|required|string|max:255',
             'sku' => 'sometimes|required|string|max:50|unique:products,sku,' . $id,
             'category' => 'sometimes|required|string|max:100',
@@ -104,15 +114,46 @@ class ProductController extends Controller
             'stock' => 'sometimes|required|integer|min:0',
             'status' => 'sometimes|required|in:available,low_stock,out_of_stock,discontinued',
             'description' => 'nullable|string',
-        ]);
+        ], 'update_product');
 
         $product->update($validated);
+
+        Log::info('product_updated', [
+            'event' => 'product_updated',
+            'actor' => $request->user()?->getAuthIdentifier() ?? 'anonymous',
+            'action' => 'update_product',
+            'reason' => 'product_saved',
+            'product_id' => $product->id,
+        ]);
 
         return response()->json([
             'status' => 'success',
             'message' => 'Produk berhasil diperbarui.',
             'data' => $product,
         ], 200);
+    }
+
+    private function validateProduct(Request $request, array $rules, string $action): array
+    {
+        try {
+            return $request->validate($rules);
+        } catch (ValidationException $exception) {
+            // Only field/rule names are recorded; never input values or error messages.
+            $failedRules = [];
+            foreach ($exception->validator->failed() as $field => $failures) {
+                $failedRules[$field] = array_keys($failures);
+            }
+
+            Log::warning('product_validation_failed', [
+                'event' => 'product_validation_failed',
+                'actor' => $request->user()?->getAuthIdentifier() ?? 'anonymous',
+                'action' => $action,
+                'reason' => 'validation_failed',
+                'failed_rules' => $failedRules,
+            ]);
+
+            throw $exception;
+        }
     }
 
     /**
